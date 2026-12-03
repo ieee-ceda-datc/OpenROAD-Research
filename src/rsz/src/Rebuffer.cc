@@ -1544,6 +1544,60 @@ static bool isPortBuffer(sta::dbNetwork* network, sta::Instance* inst)
   return false;
 }
 
+bool Rebuffer::isSplitBuffer(odb::dbInst* inst) const
+{
+  return inst && inst->getName().find("__SPLITBUF__") != std::string::npos;
+}
+
+bool Rebuffer::hasProtectedSplitPin(odb::dbNet* net) const
+{
+  if (!net) {
+    return false;
+  }
+  for (odb::dbITerm* iterm : net->getITerms()) {
+    odb::dbInst* inst = iterm->getInst();
+    if (inst && inst->isDoNotTouch() && isSplitBuffer(inst)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Rebuffer::importedTreeHasProtectedSplitPin(const BnetPtr& tree,
+                                                 odb::dbNet* root_net) const
+{
+  std::unordered_set<odb::dbNet*> checked_nets;
+  if (root_net) {
+    checked_nets.insert(root_net);
+    if (hasProtectedSplitPin(root_net)) {
+      return true;
+    }
+  }
+
+  // An imported old buffer can lead from the root net to a different net
+  // containing the protected split input. Inspect every net represented by
+  // the imported tree, rather than checking only the root driver net.
+  return visitTree(
+      [&](auto& recurse, int level, const BnetPtr& node) -> bool {
+        switch (node->type()) {
+          case BnetType::wire:
+          case BnetType::via:
+          case BnetType::buffer:
+            return recurse(node->ref());
+          case BnetType::junction:
+            return recurse(node->ref()) || recurse(node->ref2());
+          case BnetType::load: {
+            odb::dbNet* net = db_network_->flatNet(node->loadPin());
+            return net && checked_nets.insert(net).second
+                   && hasProtectedSplitPin(net);
+          }
+          default:
+            abort();
+        }
+      },
+      tree);
+}
+
 BnetPtr Rebuffer::importBufferTree(const sta::Pin* drvr_pin,
                                    const sta::Scene* corner)
 {
@@ -2068,6 +2122,21 @@ void Rebuffer::fullyRebuffer(sta::Pin* user_pin)
                        "failed bnet construction for {}",
                        network_->name(drvr_pin));
       }
+      continue;
+    }
+
+    // For the 3D flow, split_net inserts __SPLITBUF__ instances and the
+    // die-by-die policy protects their pins with dont_touch. Fully rebuilding
+    // an upstream old-buffer tree could move a port before deleting an old
+    // buffer, making deletion reconnect a protected split pin. Skip that
+    // imported tree before making any changes. Tier-local tree construction
+    // can still buffer eligible local loads without moving split pins.
+    if (importedTreeHasProtectedSplitPin(original_tree, db_net)) {
+      logger_->info(RSZ,
+                    2030,
+                    "Skipping fullyRebuffer on {}: imported tree contains a "
+                    "protected split buffer pin",
+                    network_->name(drvr_pin));
       continue;
     }
 

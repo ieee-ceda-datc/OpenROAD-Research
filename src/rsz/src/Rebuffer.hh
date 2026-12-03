@@ -83,6 +83,10 @@ class Rebuffer : public sta::dbStaState
 
   BufferedNetPtr importBufferTree(const sta::Pin* drvr_pin,
                                   const sta::Scene* corner);
+  bool isSplitBuffer(odb::dbInst* inst) const;
+  bool hasProtectedSplitPin(odb::dbNet* net) const;
+  bool importedTreeHasProtectedSplitPin(const BufferedNetPtr& tree,
+                                       odb::dbNet* root_net) const;
 
   void insertBufferOptions(BufferedNetSeq& opts,
                            int level,
