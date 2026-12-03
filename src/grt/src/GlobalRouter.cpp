@@ -5323,12 +5323,25 @@ int GlobalRouter::findTopLayerOverPosition(const odb::Point& pin_pos,
                                            const GRoute& route)
 {
   int top_layer = -1;
+  const int min_routing_layer = getMinRoutingLayer();
+  const int max_routing_layer = getMaxRoutingLayer();
   for (const GSegment& seg : route) {
     odb::Point pt1(seg.init_x, seg.init_y);
     odb::Point pt2(seg.final_x, seg.final_y);
-    int layer = std::max(seg.init_layer, seg.final_layer);
     if (pt1 == pin_pos || pt2 == pin_pos) {
-      top_layer = std::max(top_layer, layer);
+      // Pin-access vias can extend beyond the configured global-routing
+      // range.  Net merging needs the highest layer managed by FastRoute,
+      // rather than the highest physical layer at the pin.  In the mirrored
+      // 3D stack, for example, a via from M2_m to M1_m contributes M2_m as the
+      // legal connection layer when MAX_ROUTING_LAYER is M2_m.
+      const int segment_min_layer
+          = std::min(seg.init_layer, seg.final_layer);
+      const int segment_max_layer
+          = std::max(seg.init_layer, seg.final_layer);
+      const int layer = std::min(segment_max_layer, max_routing_layer);
+      if (layer >= segment_min_layer && layer >= min_routing_layer) {
+        top_layer = std::max(top_layer, layer);
+      }
     }
   }
 
