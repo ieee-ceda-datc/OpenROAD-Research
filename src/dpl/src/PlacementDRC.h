@@ -77,6 +77,11 @@ class PlacementDRC
   bool disallow_one_site_gap_{false};
 
   // Helper functions
+  bool checkPadding(const Node* cell,
+                    GridX x,
+                    GridY y,
+                    GridX cell_x_end,
+                    GridY cell_y_end) const;
   DbuX gridToDbu(GridX grid_x, DbuX site_width) const;
   void makeCellEdgeSpacingTable(odb::dbTech* tech);
   bool hasPaddingConflict(const Node* cell, const Node* padding_cell) const;

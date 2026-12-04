@@ -276,7 +276,8 @@ bool PlacementDRC::hasPaddingConflict(const Node* cell,
 
 bool PlacementDRC::checkPadding(const Node* cell) const
 {
-  return checkPadding(cell, grid_->gridX(cell), grid_->gridRoundY(cell));
+  const auto bounds = grid_->gridCovering(cell);
+  return checkPadding(cell, bounds.xlo, bounds.ylo, bounds.xhi, bounds.yhi);
 }
 
 // CLASSes are grouped as follows
@@ -304,6 +305,15 @@ bool PlacementDRC::checkPadding(const Node* cell,
   const GridY cell_y_end
       = grid_->gridEndY(grid_->gridYToDbu(y) + cell->getHeight());
 
+  return checkPadding(cell, x, y, cell_x_end, cell_y_end);
+}
+
+bool PlacementDRC::checkPadding(const Node* cell,
+                                const GridX x,
+                                const GridY y,
+                                const GridX cell_x_end,
+                                const GridY cell_y_end) const
+{
   // Get the cell's padding requirements
   const GridX left_pad = padding_->padLeft(cell);
   const GridX right_pad = padding_->padRight(cell);
