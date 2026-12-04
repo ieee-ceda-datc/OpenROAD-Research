@@ -243,8 +243,24 @@ Point<double> TreeBuilder::legalizeOneBuffer(Point<double> bufferLoc,
       Point<double> noBest(-1e6, -1e6);
       Point<double> bestLoc = noBest;
 
+      const odb::Rect core = db_->getChip()->getBlock()->getCoreArea();
       for (const Point<double>& candidate : candidates) {
-        if (!isOccupiedLoc(candidate)) {
+        // The candidate is the lower-left corner written to OpenDB.
+        // A macro at the core boundary can offer a completely exterior edge.
+        const int x = static_cast<int>(candidate.getX() * wireSegmentUnit);
+        const int y = static_cast<int>(candidate.getY() * wireSegmentUnit);
+        const int right = x + libCell->getWidth();
+        const int top = y + libCell->getHeight();
+        if (x < core.xMin() || y < core.yMin() || right > core.xMax()
+            || top > core.yMax()) {
+          continue;
+        }
+        const bool overlaps_blockage = std::any_of(
+            blockages_.begin(), blockages_.end(), [&](const odb::Rect& rect) {
+              return x < rect.xMax() && right > rect.xMin()
+                     && y < rect.yMax() && top > rect.yMin();
+            });
+        if (!overlaps_blockage && !isOccupiedLoc(candidate)) {
           dist = computeDist(candidate, bufferLoc);
           if (dist < minDist) {
             minDist = dist;
