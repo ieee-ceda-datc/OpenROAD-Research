@@ -15,6 +15,8 @@
 #include <map>
 #include <memory>
 #include <queue>
+#include <stdexcept>
+#include <tcl.h>
 #include <random>
 #include <set>
 #include <sstream>
@@ -6060,7 +6062,22 @@ std::vector<Net*> GlobalRouter::updateDirtyRoutes(bool save_guides)
         // When every attempt to increase the congestion region failed, try
         // legalizing the buffers inserted
         if (add_max == 0) {
-          opendp_->detailedPlacement(0, 0, "");
+          // A stacked placement flow may supply its existing tier-aware DPL.
+          // Keep standalone and single-die runs on the native default.
+          Tcl_Interp* interp = sta_->tclInterp();
+          const char* command = "::grt::pin3d_incremental_dpl";
+          if (interp == nullptr
+              || Tcl_FindCommand(interp, command, nullptr, TCL_GLOBAL_ONLY) == nullptr) {
+            opendp_->detailedPlacement(0, 0, "");
+          } else {
+            Tcl_InterpState state = Tcl_SaveInterpState(interp, TCL_OK);
+            const int code = Tcl_EvalEx(interp, command, -1, TCL_EVAL_GLOBAL);
+            const std::string message = Tcl_GetStringResult(interp);
+            Tcl_RestoreInterpState(interp, state);
+            if (code != TCL_OK) {
+              throw std::runtime_error("Incremental detailed placement: " + message);
+            }
+          }
           updateDirtyNets(dirty_nets);
           for (auto& it : dirty_nets) {
             congestion_nets.insert(it->getDbNet());
