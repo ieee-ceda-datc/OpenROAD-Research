@@ -362,8 +362,15 @@ void TritonCTS::countSinksPostDbWrite(
     int depth,
     bool fullTree,
     const std::unordered_set<odb::dbITerm*>& sinks,
-    const std::unordered_set<odb::dbInst*>& dummies)
+    const std::unordered_set<odb::dbInst*>& dummies,
+    std::unordered_set<odb::dbNet*>& activePath)
 {
+  // Full-tree statistics may follow combinational feedback through several nets.
+  // Track the current path so reconvergent but acyclic branches still count.
+  if (!activePath.insert(net).second) {
+    logger_->warn(CTS, 701, "Clock sink report encountered feedback at net {} (depth {}).", net->getName(), depth);
+    return;
+  }
   odb::dbSet<odb::dbITerm> iterms = net->getITerms();
   int driverX = 0;
   int driverY = 0;
@@ -447,7 +454,8 @@ void TritonCTS::countSinksPostDbWrite(
                                 depth + 1,
                                 fullTree,
                                 sinks,
-                                dummies);
+                                dummies,
+                                activePath);
         } else {
           std::string cellType = "Complex cell";
           odb::dbInst* inst = iterm->getInst();
@@ -486,6 +494,7 @@ void TritonCTS::countSinksPostDbWrite(
       }
     }
   }  // ignoring block pins/feedthrus
+  activePath.erase(net);
 }
 
 ClockInst* TritonCTS::getClockFromInst(odb::dbInst* inst)
@@ -529,6 +538,7 @@ void TritonCTS::writeDataToDb()
           CTS, 124, "Clock net \"{}\"", builder->getClock().getName());
       logger_->info(CTS, 125, " Sinks {}", sinks.size());
     } else {
+      std::unordered_set<odb::dbNet*> activePath;
       countSinksPostDbWrite(builder.get(),
                             topClockNet,
                             sinkCount,
@@ -540,7 +550,8 @@ void TritonCTS::writeDataToDb()
                             0,
                             reportFullTree,
                             sinks,
-                            clkDummies);
+                            clkDummies,
+                            activePath);
       logger_->info(CTS, 98, "Clock net \"{}\"", builder->getClock().getName());
       logger_->info(CTS, 99, " Sinks {}", sinkCount);
       logger_->info(CTS, 100, " Leaf buffers {}", leafSinks);

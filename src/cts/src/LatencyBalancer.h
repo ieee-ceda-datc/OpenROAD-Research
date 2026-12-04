@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -81,7 +82,8 @@ class LatencyBalancer
   void computeSinkArrivalRecur(odb::dbNet* topClokcNet,
                                odb::dbITerm* iterm,
                                float& sumArrivals,
-                               unsigned& numSinks);
+                               unsigned& numSinks,
+                               std::unordered_set<odb::dbITerm*>& activePath);
 
   void computeNumberOfDelayBuffers(int nodeId, int srcX, int srcY);
   // DFS search throw the tree graph to insert delay buffers. At each node,

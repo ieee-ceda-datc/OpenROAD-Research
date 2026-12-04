@@ -296,9 +296,10 @@ float LatencyBalancer::computeAveSinkArrivals(TreeBuilder* builder)
   // compute average input arrival at all sinks
   float sumArrivals = 0.0;
   unsigned numSinks = 0;
+  std::unordered_set<odb::dbITerm*> activePath;
   clock.forEachSink([&](const ClockInst& sink) {
     odb::dbITerm* iterm = sink.getDbInputPin();
-    computeSinkArrivalRecur(topInputClockNet, iterm, sumArrivals, numSinks);
+    computeSinkArrivalRecur(topInputClockNet, iterm, sumArrivals, numSinks, activePath);
   });
   float aveArrival = 0.0;
   if (numSinks) {
@@ -321,7 +322,8 @@ float LatencyBalancer::computeAveSinkArrivals(TreeBuilder* builder)
 void LatencyBalancer::computeSinkArrivalRecur(odb::dbNet* topClokcNet,
                                               odb::dbITerm* iterm,
                                               float& sumArrivals,
-                                              unsigned& numSinks)
+                                              unsigned& numSinks,
+                                              std::unordered_set<odb::dbITerm*>& activePath)
 {
   if (iterm) {
     odb::dbInst* inst = iterm->getInst();
@@ -364,15 +366,21 @@ void LatencyBalancer::computeSinkArrivalRecur(odb::dbNet* topClokcNet,
           odb::dbNet* outNet = outTerm->getNet();
           bool propagate = propagateClock(iterm);
           if (outNet && propagate) {
+            // A clock-gating path can revisit an input through combinational logic.
+            if (!activePath.insert(iterm).second) {
+              logger_->warn(CTS, 702, "Clock arrival traversal encountered feedback at pin {}.", iterm->getName());
+              return;
+            }
             odb::dbSet<odb::dbITerm> iterms = outNet->getITerms();
             odb::dbSet<odb::dbITerm>::iterator iter;
             for (iter = iterms.begin(); iter != iterms.end(); ++iter) {
               odb::dbITerm* inTerm = *iter;
               if (inTerm->getIoType() == odb::dbIoType::INPUT) {
                 computeSinkArrivalRecur(
-                    topClokcNet, inTerm, sumArrivals, numSinks);
+                    topClokcNet, inTerm, sumArrivals, numSinks, activePath);
               }
             }
+            activePath.erase(iterm);
           }
         }
       }
