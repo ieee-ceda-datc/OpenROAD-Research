@@ -536,6 +536,17 @@ void FlexTAWorker::initIroute(frGuide* guide)
   }
   // owner set when add to taPin
   iroute->addPinFig(std::move(ps));
+  const auto check_via = [&](const frViaDef* via) {
+    const auto& barrier = router_cfg_->pin3d_barrier;
+    if (barrier.enabled()
+        && (!via || !barrier.sameDie(via->getLayer1Num(), via->getLayer2Num()))) {
+      logger_->error(DRT,
+                     986,
+                     "Forbidden TA via for {} on layer {}.",
+                     guide->getNet()->getName(),
+                     layerNum);
+    }
+  };
   const frViaDef* viaDef;
   for (auto coord : upViaCoordSet) {
     if (guide->getNet()->getNondefaultRule()
@@ -546,6 +557,7 @@ void FlexTAWorker::initIroute(frGuide* guide)
       viaDef
           = getDesign()->getTech()->getLayer(layerNum + 1)->getDefaultViaDef();
     }
+    check_via(viaDef);
     std::unique_ptr<taPinFig> via = std::make_unique<taVia>(viaDef);
     via->setNet(guide->getNet());
     auto rViaPtr = static_cast<taVia*>(via.get());
@@ -563,6 +575,7 @@ void FlexTAWorker::initIroute(frGuide* guide)
       viaDef
           = getDesign()->getTech()->getLayer(layerNum - 1)->getDefaultViaDef();
     }
+    check_via(viaDef);
     std::unique_ptr<taPinFig> via = std::make_unique<taVia>(viaDef);
     via->setNet(guide->getNet());
     auto rViaPtr = static_cast<taVia*>(via.get());

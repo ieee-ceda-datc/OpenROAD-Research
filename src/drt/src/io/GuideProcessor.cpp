@@ -550,7 +550,9 @@ struct BridgeGuide
  * connects both guides if such one does not exist.
  * @note The function prefers bridging on the upper layer to the lower layer.
  */
-void addTouchingGuidesBridges(TrackIntervalsByLayer& intvs, utl::Logger* logger)
+void addTouchingGuidesBridges(TrackIntervalsByLayer& intvs,
+                              utl::Logger* logger,
+                              const Pin3DBarrier& barrier)
 {
   // connect corner edges
   for (int layer_num = intvs.size() - 1; layer_num >= 0; layer_num--) {
@@ -602,7 +604,8 @@ void addTouchingGuidesBridges(TrackIntervalsByLayer& intvs, utl::Logger* logger)
           bool has_bridge = false;
           // lower layer intersection
           std::optional<frLayerNum> bridge_layer_num;
-          if (layer_num - 2 >= 0) {
+          if (layer_num - 2 >= 0
+              && barrier.sameDie(layer_num, layer_num - 2)) {
             bridge_layer_num = layer_num - 2;
             has_bridge = hasGuideInterval(begin_idx,
                                           end_idx,
@@ -611,7 +614,8 @@ void addTouchingGuidesBridges(TrackIntervalsByLayer& intvs, utl::Logger* logger)
                                           bridge_layer_num.value(),
                                           intvs);
           }
-          if (layer_num + 2 < (int) intvs.size() && !has_bridge) {
+          if (layer_num + 2 < (int) intvs.size() && !has_bridge
+              && barrier.sameDie(layer_num, layer_num + 2)) {
             bridge_layer_num = layer_num + 2;
             has_bridge = hasGuideInterval(begin_idx,
                                           end_idx,
@@ -989,7 +993,8 @@ void GuideProcessor::connectGuidesWithBestPinLoc(
     if (is_horizontal ^ is_vertical) {
       if ((is_vertical && design_->isHorizontalLayer(layer_num))
           || (is_horizontal && design_->isVerticalLayer(layer_num))) {
-        if (layer_num + 2 <= top_via_access_layer) {
+        if (layer_num + 2 <= top_via_access_layer
+            && router_cfg_->pin3d_barrier.sameDie(layer_num, layer_num + 2)) {
           layer_num += 2;
         } else {
           layer_num -= 2;
@@ -1089,7 +1094,7 @@ void GuideProcessor::genGuides_prep(const std::vector<frRect>& rects,
                                     TrackIntervalsByLayer& intvs)
 {
   initGuideIntervals(rects, getDesign(), intvs);
-  addTouchingGuidesBridges(intvs, logger_);
+  addTouchingGuidesBridges(intvs, logger_, router_cfg_->pin3d_barrier);
 }
 
 namespace split {
@@ -1429,6 +1434,9 @@ void GuideProcessor::genGuides_addCoverGuide_helper(frInstTerm* iterm,
 
       for (auto layer_num = begin_layer_num; layer_num <= end_layer_num;
            layer_num += 2) {
+        if (!router_cfg_->pin3d_barrier.sameDie(begin_layer_num, layer_num)) {
+          break;
+        }
         frRect cover_guide;
         cover_guide.setBBox(cover_box);
         cover_guide.setLayerNum(layer_num);
@@ -1445,6 +1453,20 @@ std::vector<std::pair<frBlockObject*, odb::Point>> GuideProcessor::genGuides(
   net->clearGuides();
 
   coverPins(net, rects);
+  // Every HBT terminates two different subnets. Guide expansion must respect
+  // this invariant too, even when the pin was not covered by input guides.
+  const auto& barrier = router_cfg_->pin3d_barrier;
+  if (barrier.enabled() && !rects.empty()) {
+    const auto first_layer = rects.front().getLayerNum();
+    for (const auto& rect : rects) {
+      if (!barrier.sameDie(first_layer, rect.getLayerNum())) {
+        logger_->error(DRT,
+                       987,
+                       "PIN3D_DRT_BARRIER forbids cross-die guides for net {}.",
+                       net->getName());
+      }
+    }
+  }
 
   int size = (int) getTech()->getLayers().size();
   const frLayerNum top_via_access_layer
@@ -1842,6 +1864,7 @@ void GuidePathFinder::constructAdjList()
       }
       // add intersecting guide2guide edge excludes pin
       if (!isPinIdx(idx1)
+          && router_cfg_->pin3d_barrier.sameDie(layer_num, layer_num + 2)
           && node_map_.find({pt, layer_num + 2}) != node_map_.end()) {
         for (auto neighbor_idx : node_map_.at({pt, layer_num + 2})) {
           if (!isPinIdx(neighbor_idx)) {
@@ -2012,7 +2035,7 @@ void GuidePathFinder::connectDisconnectedComponents(
   }
   intvs[best_bridge.layer_num][best_bridge.track_idx].insert(
       Interval::closed(best_bridge.begin_idx, best_bridge.end_idx));
-  addTouchingGuidesBridges(intvs, logger_);
+  addTouchingGuidesBridges(intvs, logger_, router_cfg_->pin3d_barrier);
 }
 void GuideProcessor::saveGuidesUpdates()
 {

@@ -276,6 +276,7 @@ add_subdirectory(3dcts)
 add_subdirectory(cut)
 add_subdirectory(grt)
 add_subdirectory(3ddp)
+add_subdirectory(3dgr)
 add_subdirectory(tap)
 add_subdirectory(rcx)
 add_subdirectory(psm)
@@ -348,6 +349,7 @@ target_link_libraries(openroad
   cgt
   cts
   dcts
+  dgr
   cut
   grt
   tap

@@ -4,6 +4,7 @@
 #include "drt/TritonRoute.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -64,6 +66,46 @@
 using odb::dbTechLayerType;
 
 namespace drt {
+namespace {
+
+Pin3DBarrier readPin3DBarrier(const frTechObject* tech, utl::Logger* logger)
+{
+  const char* value = std::getenv("PIN3D_DRT_BARRIER");
+  if (!value) {
+    return {};
+  }
+  const std::string names(value);
+  const auto sep = names.find(',');
+  if (sep == std::string::npos || sep == 0 || sep + 1 == names.size()
+      || names.find(',', sep + 1) != std::string::npos) {
+    logger->error(DRT, 983, "Expected PIN3D_DRT_BARRIER=bottom,top.");
+  }
+  const auto* lo = tech->getLayer(names.substr(0, sep));
+  const auto* hi = tech->getLayer(names.substr(sep + 1));
+  const auto* cut = tech->getLayer("hb_layer");
+  if (!lo || !hi || lo->getType() != dbTechLayerType::ROUTING
+      || hi->getType() != dbTechLayerType::ROUTING
+      || lo->getLayerNum() >= hi->getLayerNum()
+      || (cut && !(lo->getLayerNum() < cut->getLayerNum()
+                   && cut->getLayerNum() < hi->getLayerNum()))) {
+    logger->error(DRT,
+                  984,
+                  "Invalid PIN3D_DRT_BARRIER {}. Expected ordered routing "
+                  "layers spanning the bond interface.",
+                  names);
+  }
+  return {lo->getLayerNum(), hi->getLayerNum()};
+}
+
+void checkPin3DWorkers(bool distributed, utl::Logger* logger)
+{
+  if (distributed && std::getenv("PIN3D_DRT_BARRIER")) {
+    logger->error(DRT, 985, "PIN3D_DRT_BARRIER requires local DRT workers.");
+  }
+}
+
+}  // namespace
+
 TritonRoute::TritonRoute(odb::dbDatabase* db,
                          utl::Logger* logger,
                          utl::CallBackHandler* callback_handler,
@@ -127,6 +169,7 @@ void TritonRoute::setDebugTA(bool on)
 
 void TritonRoute::setDistributed(bool on)
 {
+  checkPin3DWorkers(on, logger_);
   distributed_ = on;
   if (distributed_ && !dist_pool_.has_value()) {
     dist_pool_.emplace(1);
@@ -583,6 +626,7 @@ void TritonRoute::initDesign()
     parser.readDesign(db_);
   }
   auto tech = getDesign()->getTech();
+  router_cfg_->pin3d_barrier = readPin3DBarrier(tech, logger_);
 
   if (!router_cfg_->VIAINPIN_BOTTOMLAYER_NAME.empty()) {
     frLayer* layer = tech->getLayer(router_cfg_->VIAINPIN_BOTTOMLAYER_NAME);
@@ -988,6 +1032,8 @@ int TritonRoute::main()
         = fmt::format("{}/init_router_cfg.bin", debug_->dumpDir);
     writeGlobals(router_cfg_path);
   }
+  // Tcl can change the environment after setDistributed().
+  checkPin3DWorkers(distributed_, logger_);
   if (distributed_) {
     if (router_cfg_->DO_PA) {
       pa_thread = std::make_unique<std::thread>([this]() {
@@ -1005,6 +1051,13 @@ int TritonRoute::main()
     }
   }
   initDesign();
+  const auto& barrier = router_cfg_->pin3d_barrier;
+  if (barrier.enabled()) {
+    const auto* tech = getDesign()->getTech();
+    logger_->report("PIN3D_DRT_BARRIER_ACTIVE {},{}",
+                    tech->getLayer(barrier.bottom)->getName(),
+                    tech->getLayer(barrier.top)->getName());
+  }
   bool has_routable_nets = false;
   for (auto net : db_->getChip()->getBlock()->getNets()) {
     if (net->getITerms().size() + net->getBTerms().size() > 1) {
@@ -1084,6 +1137,7 @@ void TritonRoute::pinAccess(const std::vector<odb::dbInst*>& target_insts)
   }
   clearDesign();
   router_cfg_->ENABLE_VIA_GEN = true;
+  checkPin3DWorkers(distributed_, logger_);
   initDesign();
   pa_ = std::make_unique<FlexPA>(
       getDesign(), logger_, dist_, router_cfg_.get());
@@ -1148,7 +1202,8 @@ void TritonRoute::fixMaxSpacing(int num_threads)
 }
 
 void TritonRoute::getDRCMarkers(frList<std::unique_ptr<frMarker>>& markers,
-                                const odb::Rect& requiredDrcBox)
+                                const odb::Rect& requiredDrcBox,
+                                bool check_tiles)
 {
   std::vector<std::vector<std::unique_ptr<FlexGCWorker>>> workersBatches(1);
   auto size = 7;
@@ -1196,7 +1251,10 @@ void TritonRoute::getDRCMarkers(frList<std::unique_ptr<frMarker>>& markers,
     for (const auto& worker : workers) {
       for (auto& marker : worker->getMarkers()) {
         odb::Rect bbox = marker->getBBox();
-        if (!bbox.intersects(requiredDrcBox)) {
+        // A worker's outer halo supplies context. Wires clipped at its edge
+        // can produce markers outside that worker's overlapping check box.
+        if (!bbox.intersects(requiredDrcBox)
+            || (check_tiles && !bbox.intersects(worker->getDrcBox()))) {
           continue;
         }
         auto layerNum = marker->getLayerNum();
@@ -1241,7 +1299,12 @@ void TritonRoute::checkDRC(const char* filename,
     requiredDrcBox = design_->getTopBlock()->getBBox();
   }
   frList<std::unique_ptr<frMarker>> markers;
-  getDRCMarkers(markers, requiredDrcBox);
+  const char* tiles = std::getenv("PIN3D_DRC_TILES");
+  const bool check_tiles = tiles && std::string_view(tiles) == "1";
+  if (check_tiles) {
+    logger_->report("PIN3D_DRC_TILES_ACTIVE");
+  }
+  getDRCMarkers(markers, requiredDrcBox, check_tiles);
   reportDRC(filename, markers, marker_name, requiredDrcBox);
 }
 

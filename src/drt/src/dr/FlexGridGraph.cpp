@@ -226,6 +226,12 @@ void FlexGridGraph::initEdges(const frDesign* design,
   frMIdx zIdx = 0;
   dieBox_ = design->getTopBlock()->getDieBox();
   for (const auto& [layerNum, dir] : zMap) {
+    // Both directions use the lower node's hasUpEdge bit. Do not create
+    // this edge at all, including at off-grid access locations.
+    const auto& barrier = router_cfg_->pin3d_barrier;
+    const bool via_allowed
+        = !barrier.enabled()
+          || (zIdx + 1 < zDim && barrier.sameDie(layerNum, getLayerNum(zIdx + 1)));
     frLayerNum nonPrefLayerNum;
     const auto layer = getTech()->getLayer(layerNum);
     if (layerNum + 2 <= getTech()->getTopLayerNum()) {
@@ -277,7 +283,7 @@ void FlexGridGraph::initEdges(const frDesign* design,
           const bool allow_off_grid
               = layer->getLef58RightWayOnGridOnlyConstraint() == nullptr
                 || isAccessPointLocation(layerNum, xCoord, yCoord);
-          if (is_on_grid || allow_off_grid) {
+          if (via_allowed && (is_on_grid || allow_off_grid)) {
             addEdge(xIdx, yIdx, zIdx, frDirEnum::U, bbox, initDR);
             if (!is_on_grid) {
               setGridCostU(xIdx, yIdx, zIdx);
@@ -343,7 +349,7 @@ void FlexGridGraph::initEdges(const frDesign* design,
               = layer->getLef58RightWayOnGridOnlyConstraint() == nullptr
                 || isAccessPointLocation(layerNum, xCoord, yCoord);
 
-          if (is_on_grid || allow_off_grid) {
+          if (via_allowed && (is_on_grid || allow_off_grid)) {
             addEdge(xIdx, yIdx, zIdx, frDirEnum::U, bbox, initDR);
             if (!is_on_grid) {
               setGridCostU(xIdx, yIdx, zIdx);
@@ -391,6 +397,10 @@ void FlexGridGraph::initEdges(const frDesign* design,
       // create the edges
       for (int zIdx = startZ; zIdx >= 0 && zIdx < (int) zCoords_.size() - 1;
            zIdx += inc, nextLNum += inc * 2) {
+        if (!router_cfg_->pin3d_barrier.sameDie(getLayerNum(zIdx),
+                                                getLayerNum(zIdx + 1))) {
+          break;
+        }
         addEdge(xIdx, yIdx, zIdx, frDirEnum::U, bbox, initDR);
         frLayer* nextLayer = getTech()->getLayer(nextLNum);
         const bool restrictedRouting

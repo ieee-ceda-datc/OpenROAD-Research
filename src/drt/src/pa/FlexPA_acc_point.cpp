@@ -943,16 +943,15 @@ void FlexPA::filterViaAccess(
   }
 
   const int max_num_via_trial = 2;
-  // int mid_layer_num = (router_cfg_->BOTTOM_ROUTING_LAYER + router_cfg_->TOP_ROUTING_LAYER) / 2;
-  // frLayer* hb = getTech()->getLayer("hb_layer");
-  // if (hb != nullptr) {
-  //   mid_layer_num = hb->getLayerNum();
-  // }
-  int mid_layer_num = router_cfg_->TOP_ROUTING_LAYER+2; // yjx-TODO
-  // logger_->info(DRT, 1003, "VIA_ACCESS_LAYERNUM = {}, VIAINPIN_BOTTOMLAYERNUM = {}, VIAINPIN_TOPLAYERNUM = {}, MID_LAYER_NUM = {}, BOTTOM_ROUTING_LAYER = {}, TOP_ROUTING_LAYER = {}", router_cfg_->VIA_ACCESS_LAYERNUM, router_cfg_->VIAINPIN_BOTTOMLAYERNUM, router_cfg_->VIAINPIN_TOPLAYERNUM, mid_layer_num, router_cfg_->BOTTOM_ROUTING_LAYER, router_cfg_->TOP_ROUTING_LAYER);
-  // logger_->info(DRT, 1004, "M1 layer num = {}, M1_m layer num = {}", getTech()->getLayer("M1")->getLayerNum(), getTech()->getLayer("M1_m")->getLayerNum());
-  const bool prefer_up_via = layer_num < mid_layer_num;
-  // use std:pair to ensure deterministic behavior
+  // At a bond landing, search for vias leading into the local die.
+  // All other layers keep the normal pin-access preference.
+  const auto& barrier = router_cfg_->pin3d_barrier;
+  const bool at_landing
+      = barrier.enabled() && (layer_num == barrier.top || layer_num == barrier.bottom);
+  const bool prefer_up_via = at_landing
+                                 ? layer_num == barrier.top
+                                 : layer_num < router_cfg_->TOP_ROUTING_LAYER + 2;
+  // Use std::pair to ensure deterministic behavior.
   std::vector<std::pair<int, const frViaDef*>> via_defs;
   if (prefer_up_via) {
     getViasFromMetalWidthMap(begin_point, layer_num, polyset, via_defs);
@@ -965,8 +964,11 @@ void FlexPA::filterViaAccess(
     // The pin is on layer 1 for UP and layer 2 for DOWN, so raw layer order is
     // not mirror symmetric.
     auto collect_vias = [&](int adj_layer_num, bool prefer_up_via_local) {
+      if (!barrier.sameDie(adj_layer_num - 1, adj_layer_num + 1)) {
+        return;
+      }
       if (prefer_up_via_local) {
-        if (adj_layer_num > router_cfg_->TOP_ROUTING_LAYER) { // yjx-TODO
+        if (adj_layer_num > router_cfg_->TOP_ROUTING_LAYER) {
           return;
         }
       } else {
@@ -1015,6 +1017,10 @@ void FlexPA::filterViaAccess(
 
   int valid_via_count = 0;
   for (auto& [max_ext, via_def] : via_defs) {
+    // Also check vias returned by a LEF metal width map.
+    if (!barrier.sameDie(via_def->getLayer1Num(), via_def->getLayer2Num())) {
+      continue;
+    }
     auto via = std::make_unique<frVia>(via_def, begin_point);
     const odb::Rect box = via->getLayer1BBox();
     if (inst_term && !deep_search) {

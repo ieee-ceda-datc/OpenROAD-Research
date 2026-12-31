@@ -27,6 +27,7 @@
 #include "cts/MakeTritoncts.h"
 #include "cts/TritonCTS.h"
 #include "dcts/Make3DCTS.h"
+#include "dgr/Make3DGR.h"
 #include "db_sta/MakeDbSta.hh"
 #include "db_sta/dbNetwork.hh"
 #include "db_sta/dbReadVerilog.hh"
@@ -283,6 +284,7 @@ void OpenRoad::init(Tcl_Interp* tcl_interp,
   fin::initFinale(tcl_interp);
   ram::initRamGen(tcl_interp);
   grt::initTcl(tcl_interp);
+  dgr::init3DGR(tcl_interp);
   cts::initTritonCts(tcl_interp);
   dcts::init3DCTS(tcl_interp);
   tap::initTapcell(tcl_interp);

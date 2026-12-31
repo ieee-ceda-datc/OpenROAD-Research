@@ -22,6 +22,20 @@ class dbTechLayer;
 
 namespace drt {
 
+// Boundary routing layers on the two sides of a fixed bond interface.
+// Serial design initialization sets the limits before workers start.
+struct Pin3DBarrier
+{
+  frLayerNum bottom = -1;
+  frLayerNum top = -1;
+
+  bool enabled() const { return bottom >= 0; }
+  bool sameDie(frLayerNum a, frLayerNum b) const
+  {
+    return !enabled() || (a <= bottom && b <= bottom) || (a >= top && b >= top);
+  }
+};
+
 struct RouterConfiguration
 {
   std::string DBPROCESSNODE;
@@ -94,6 +108,9 @@ struct RouterConfiguration
   std::string REPAIR_PDN_LAYER_NAME;
   frLayerNum REPAIR_PDN_LAYER_NUM = -1;
   frLayerNum GC_IGNORE_PDN_LAYER_NUM = -1;
+
+  // All local workers share the limits of the current design.
+  Pin3DBarrier pin3d_barrier;
 
   // unidirectional layers
   std::unordered_set<odb::dbTechLayer*> unidirectional_layers_;
