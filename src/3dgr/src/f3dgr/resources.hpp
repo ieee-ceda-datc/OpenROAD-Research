@@ -1716,16 +1716,44 @@ static inline bool collect_original_net_fixed_extra_component_cpu(
     return true;
 }
 
+// Local stacks have no assignment subnet. Account for each physical step
+// once, excluding only M1 access outside the global capacity grid.
+static inline bool build_local_via_image_cpu(
+    const db::net& net, f3dgr::canonical_net::CanonicalNetResourceImage& image) {
+    if (!net.local_via_stack || !net.subnets.empty() || net.pins.size() != 1
+        || net.extra_routes.empty() || net.extra_routes.size() % 2 != 0)
+        return false;
+    f3dgr::canonical_net::CanonicalNetResourceImage built;
+    for (size_t i = 0; i < net.extra_routes.size(); i += 2) {
+        const int from = net.extra_routes[i], to = net.extra_routes[i + 1];
+        if (from < 0 || to - from != X * Y ||
+            (i > 0 && from != net.extra_routes[i - 1])) return false;
+        const auto a = layer_index::decode_node(from, X, Y);
+        const int lo = map_db_layer_to_route_layer(a.z);
+        const int hi = map_db_layer_to_route_layer(a.z + 1);
+        if (!IDX_in_bounds(lo, a.x, a.y) || !IDX_in_bounds(hi, a.x, a.y))
+            return false;
+        if (a.z == 0) continue;
+        if (hi != lo + 1 || !isLegalLayerIntervalUnified(lo, hi) ||
+            isDieCrossingAdjacent(lo, hi) ||
+            ordinary_via_resource_index_cpu(lo, a.x, a.y) < 0 ||
+            !built.addOrdinaryVia({lo, a.x, a.y}, 1.0)) return false;
+    }
+    image = std::move(built);
+    return true;
+}
+
 static inline bool collect_original_fixed_ordinary_via_cuts_cpu(
     int original, vector<pair<int, double>>& cuts) {
     cuts.clear();
     if (original < 0 || original >= int(db::nets.size())) return false;
     const auto& owner = db::nets[original];
     if (owner.extra_routes.empty()) return true;
-    if (owner.subnets.empty()) return false;
     CanonicalSerializedPhysicalNetComponentCpu fixed;
     f3dgr::canonical_net::CanonicalNetResourceImage image;
-    if (!collect_original_net_fixed_extra_component_cpu(
+    if (owner.subnets.empty()) {
+        if (!build_local_via_image_cpu(owner, image)) return false;
+    } else if (!collect_original_net_fixed_extra_component_cpu(
             original, owner.subnets.front(), fixed) ||
         !build_canonical_net_resource_image_from_serialized_pairs_cpu(
             fixed.pairs, fixed.demand_factors, fixed.assignment_net_id, image))
@@ -1748,7 +1776,8 @@ build_canonical_current_original_net_resource_image_with_overrides_cpu(
     if (db_net_id < 0 || db_net_id >= static_cast<int>(db::nets.size()))
         return false;
     const auto &db_net = db::nets[db_net_id];
-    if (db_net.subnets.empty()) return false;
+    if (db_net.subnets.empty())
+        return overrides.empty() && build_local_via_image_cpu(db_net, image);
 
     std::map<int, const CanonicalSerializedInternalNetOverrideCpu *>
         override_by_net;
@@ -6044,6 +6073,9 @@ static inline double route_pair_replacement_wirelength_delta_dbu_cpu(
 #if defined(F3DGR_RESOURCES_DEMAND_REBUILD_PART)
 // ---- moved source boundary: resources/demand_rebuild.hpp ----
 // This fragment expands inside the historical `graph` namespace call-site.
+static inline bool build_local_via_image_cpu(
+    const db::net& net, f3dgr::canonical_net::CanonicalNetResourceImage& image);
+
 void rebuild_all_demand_from_routes() {
     hostSynchronize();
     hostMemset(demand, 0, sizeof(float) * TOTAL_GRID_SIZE);
@@ -6455,6 +6487,17 @@ void rebuild_authoritative_demand_from_current_routes() {
     for (int db_net_id = 0; db_net_id < (int)db::nets.size(); ++db_net_id) {
         const auto &db_net = db::nets[db_net_id];
         const auto &extra = db_net.extra_routes;
+        if (db_net.local_via_stack) {
+            f3dgr::canonical_net::CanonicalNetResourceImage image;
+            if (!build_local_via_image_cpu(db_net, image)) {
+                fixed_extra_route_skipped++;
+                authoritative_resource_union_valid = false;
+            } else if (!image.ordinaryViaDemand().empty()) {
+                fixed_extra_route_edges += image.ordinaryViaDemand().size();
+                transition_resource_union_by_net.emplace(db_net_id, std::move(image));
+            }
+            continue;
+        }
         const int assignment_net_id = db_net.subnets.empty()
             ? -1 : db_net.subnets.front();
         for (size_t i = 0; i + 1 < extra.size(); i += 2) {

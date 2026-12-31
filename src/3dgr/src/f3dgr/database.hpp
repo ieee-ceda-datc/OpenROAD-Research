@@ -2623,7 +2623,7 @@ void build_routing_database() {
     int net_break_count = 0, max_pin_cnt = 1;
     for(int db_net_id = 0; db_net_id < db::nets.size(); db_net_id++) {
         auto &db_net = db::nets[db_net_id];
-        if(db_net.pins.size() == 1 && db_net.extra_routes.empty()) continue;
+        if (db_net.isLocal()) continue;
         max_pin_cnt = max(max_pin_cnt, (int) db_net.pins.size());
         if(db_net.pins.size() <= MAX_PIN_SIZE) {
 
@@ -3207,6 +3207,12 @@ struct net {
     vector<string> pin_names;
     //vector<vector<int>> access_points;
     vector<int> pins, validation_pins, extra_routes, subnets;
+    // A local net can still own physical access vias and timing terminals.
+    // Unclassified extra routes (e.g. HBT endpoints) stay with the router.
+    bool local_via_stack = false;
+    bool isLocal() const {
+        return pins.size() == 1 && (extra_routes.empty() || local_via_stack);
+    }
     vector<vector<int>> pin_access_groups;
     // FastRoute layer-specific wire usage cost, indexed by db routing layer
     // (metal1 == 0).  Ordinary same-layer GRT overflow must use these weights

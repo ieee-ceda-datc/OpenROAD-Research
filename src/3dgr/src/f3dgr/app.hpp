@@ -1721,9 +1721,7 @@ validate_stage_one_input_net_contract_cpu(const vector<int> &nets2route) {
     for (int input_net_id = 0;
          input_net_id < (int)db::nets.size(); ++input_net_id) {
         const auto &input_net = db::nets[input_net_id];
-        const bool routable =
-            input_net.pins.size() > 1 || !input_net.extra_routes.empty();
-        const int expected = routable ? 1 : 0;
+        const int expected = input_net.isLocal() ? 0 : 1;
         if (routed_transactions[input_net_id] != expected) {
             fprintf(stderr,
                     "[stage1-input-net-contract] fail_closed=1 reason=input_to_route_not_one_to_one input_net=%d expected=%d observed=%d\n",

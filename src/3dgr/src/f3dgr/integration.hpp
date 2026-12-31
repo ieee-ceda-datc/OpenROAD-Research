@@ -1345,6 +1345,9 @@ struct Solution {
     std::vector<NetSolution> nets;
     std::vector<ExistingHbtMove> existing_hbt_moves;
     guide::Plan guide_plan;
+    // Same-layer local nets have no edges. Preserve the selected GCell for
+    // the in-memory joint adapter instead of inferring it from all candidates.
+    std::vector<std::pair<int, GridPoint>> local_points;
 };
 
 struct ValidationContext {

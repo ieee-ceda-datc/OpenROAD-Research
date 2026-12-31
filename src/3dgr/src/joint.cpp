@@ -1,7 +1,6 @@
 // Run main-new in the same process as the original, electrically continuous CTS
 // netlist. Only the geometry is split. Boundary terminals are NOT STA cells.
 #include "integration.hpp"
-#include "joint_local_access.hpp"
 #include "joint_incremental.hpp"
 #include "joint_rc.hpp"
 #include "routing_flow.hpp"
@@ -117,7 +116,7 @@ struct Joint : Projection
     }
   }
 
-  void read(std::istream& in, ord::OpenRoad* ord, std::ostream& anchors, bool checkpoint)
+  void read(std::istream& in, ord::OpenRoad* ord, bool checkpoint)
   {
     auto* block = ord->getDb()->getChip()->getBlock();
     auto* dbnet = ord->getDbNetwork();
@@ -197,7 +196,6 @@ struct Joint : Projection
       for (auto& c:l.capacity) { in >> c; check(in && c>=0 && std::isfinite(c),"invalid capacity"); }
     }
     std::set<const sta::Pin*> seen;
-    pin3d::LocalAccess local;
     for (int n=0; n<nets; ++n) {
       auto& net = p.nets.emplace_back();
       int count, split;
@@ -211,14 +209,12 @@ struct Joint : Projection
       net.input_is_presplit = split;
       auto& terminals = pins.emplace_back();
       int driver=-1;
-      bool cells_only=true;
       for (int j=0; j<count; ++j) {
         auto& t = net.terminals.emplace_back();
         char kind;
         std::string inst, pin;
         int naccess;
         in >> kind >> std::quoted(inst) >> std::quoted(pin) >> t.is_driver >> naccess;
-        cells_only &= kind == 'I';
         check(in && naccess>0 && (!t.is_driver || driver<0), "invalid driver or AP on "+parent);
         if (t.is_driver) driver=j;
         t.name=net.name+"/p"+std::to_string(j);
@@ -249,11 +245,9 @@ struct Joint : Projection
         }
       }
       check(driver>=0,"undriven "+parent);
-      local.consider(n,net,cells_only);
       drivers.push_back(driver);
     }
     check(int(p.nets.size())==nets && (in>>std::ws).eof(), "trailing or truncated data");
-    printf("PIN3D_LOCAL_ACCESS common_m1=%zu\n",local.resolve(p,anchors));
   }
 
   size_t write(const char* path, const f3dgr::api::Solution& solution, int callbacks) const
@@ -325,6 +319,17 @@ struct Joint : Projection
       }
       check(ids.empty(),"missing borrowed net pins "+input.name);
     }
+    std::ofstream points(std::string(path) + ".points");
+    points.exceptions(std::ios::failbit | std::ios::badbit);
+    for (const auto& [id, ap] : solution.local_points) {
+      const auto& input = p.nets.at(id);
+      check(!routes[id][0] && !input.input_is_presplit &&
+            p.three_d.layer_to_die.at(ap.layer - 1) == input.input_die,
+            "inconsistent local point on " + input.name);
+      points << input.name << ' ' << ap.layer - 1 << ' ' << ap.x << ' ' << ap.y << '\n';
+    }
+    points.close();
+    printf("PIN3D_LOCAL_POINTS count=%zu\n", solution.local_points.size());
     out << "PIN3D_ROUTES_V1 " << p.nets.size()+2*borrowed.size() << '\n';
     for (size_t i=0; i<p.nets.size(); ++i) {
       const auto& net=p.nets[i];
@@ -363,10 +368,7 @@ int pin3d_joint_route(const char* input, const char* output, const char* flute, 
   check(bool(previous)==bool(active) && (!previous || checkpoint),
         "incremental route requires RC_IN, RC_OUT and ACTIVE together");
   std::ifstream in(input);
-  std::ofstream anchors(std::string(output)+".local");
-  anchors.exceptions(std::ios::failbit | std::ios::badbit);
-  j.read(in,ord,anchors,checkpoint!=nullptr);
-  anchors.close();
+  j.read(in,ord,checkpoint!=nullptr);
   auto& p=j.p;
   const std::set<const sta::Net*> all(j.parents.begin(),j.parents.end());
   Projection retained;

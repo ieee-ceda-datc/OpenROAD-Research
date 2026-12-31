@@ -7,6 +7,7 @@
 #include "hbt_relocation.hpp"
 #include "initial_tree_seed.hpp"
 #include "initial_pin_access.hpp"
+#include "local_access.hpp"
 #include "routing_flow.hpp"
 #include "coreflow_initial_tree.hpp"
 #include "initial_tree_replay.hpp"
@@ -5574,6 +5575,8 @@ void loadProblemIntoRoutingDatabase(const Problem& problem) {
                      * db::layers.front().width / db::def_unit;
     db::nets.clear();
     db::nets.reserve(problem.nets.size());
+    const bool classify_local = f3dgr::pin3dMode() && f3dgr::routing_flow::timing3d();
+    size_t local_stacks = 0, local_m1_m2 = 0;
     for (const Net& input_net : problem.nets) {
         if (input_net.name.empty() || input_net.terminals.empty()) {
             throw std::invalid_argument(
@@ -5666,11 +5669,22 @@ void loadProblemIntoRoutingDatabase(const Problem& problem) {
             min_y,
             max_y,
             &preferred_access);
+        if (classify_local && net.pins.size() == 1 && !net.extra_routes.empty()
+            && buildLocalViaStack(input_net, problem.three_d.layer_to_die,
+                                  db::X * db::Y, net.preferred_pin_access,
+                                  net.extra_routes)) {
+            net.local_via_stack = true;
+            net.committed_pin_access = net.preferred_pin_access;
+            ++local_stacks;
+            if (net.extra_routes.back() / (db::X * db::Y) == 1) ++local_m1_m2;
+        }
         if (!TIMING_ENABLED) {
             net.std_wns = 0.0f;
             net.std_tns = 0.0f;
         }
     }
+    if (classify_local)
+        printf("    [pin3d-local] via_stacks=%zu m1_m2=%zu\n", local_stacks, local_m1_m2);
     db::fixed_hbt_connectivity =
         f3dgr::input::buildFixedHbtConnectivityIndex(problem.nets);
     db::worst_wns = std::min(-1.0e-30, db::worst_wns);
@@ -6787,6 +6801,20 @@ api::Solution run(const Problem& input_problem, const RunOptions& options) {
         std::fclose(out_segments_file);
         out_segments_file = nullptr;
         api::Solution solution = api::endSolutionCapture();
+        if (f3dgr::pin3dMode() && f3dgr::routing_flow::timing3d()) {
+            for (size_t i = 0; i < db::nets.size(); ++i) {
+                const auto& net = db::nets[i];
+                if (!net.isLocal() || !net.extra_routes.empty() || net.input_is_presplit)
+                    continue;
+                const auto& terminals = problem.nets.at(i).terminals;
+                if (std::any_of(terminals.begin(), terminals.end(),
+                                [](const Terminal& t) { return t.is_hbt_boundary; }))
+                    continue;
+                const auto ap = layer_index::decode_node(net.pins.front(), db::X, db::Y);
+                solution.local_points.emplace_back(
+                    static_cast<int>(i), api::GridPoint{ap.z + 1, ap.x, ap.y});
+            }
+        }
         if (hbt_plan) solution.existing_hbt_moves=hbt_plan->moves();
         if (f3dgr::pin3dNoSharing()) {
             for (const auto& net : solution.nets)
